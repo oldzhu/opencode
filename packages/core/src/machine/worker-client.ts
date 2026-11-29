@@ -87,7 +87,9 @@ export const fromConnection = Effect.fn("WorkerClient.fromConnection")(function*
 ) {
   const machine = existing ?? Machine.make(id)
   if (!existing) {
-    yield* Effect.addFinalizer(() => Effect.sync(() => machine.close(new Machine.NotSent({ machine: id }))))
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => machine.close(new Machine.NotSent({ machine: id, offline: { _tag: "Disconnected" } }))),
+    )
   }
   yield* Effect.forkScoped(machine.connect(connection), { startImmediately: true })
   return {
@@ -177,7 +179,7 @@ export const fromWebSocket = Effect.fn("WorkerClient.fromWebSocket")(function* (
   yield* Deferred.await(opened).pipe(Effect.onError(() => Effect.sync(() => close(NORMAL_CLOSE))))
 
   return {
-    describe: () => ({ kind: "websocket" }),
+    describe: () => ({ type: "websocket" }),
     send: (message) =>
       Effect.sync(() => {
         if (socket.readyState !== 1) return
@@ -224,9 +226,11 @@ export const stdio = Effect.fn("WorkerClient.stdio")(function* (
   const environmentID = Environment.ID.make(id)
   const pull = yield* Stream.toPull(decodeStdioFrames(io.stdout))
   const first = yield* pull.pipe(
-    Effect.flatMap((batch) =>
-      Effect.map(Link.decodeHello(environmentID, batch[0]), (hello) => ({ hello, rest: batch.slice(1) })),
-    ),
+    Effect.flatMap((batch) => {
+      const parsed = Link.parseHello(batch[0])
+      if (parsed._tag === "Accepted") return Effect.succeed({ hello: parsed.hello, rest: batch.slice(1) })
+      return Link.logRefusal(environmentID, parsed.reason).pipe(Effect.andThen(Effect.fail(new Link.Refused())))
+    }),
     Effect.timeout(HELLO_DEADLINE),
     Effect.catchCause(() => Effect.fail(new Link.Refused())),
   )
