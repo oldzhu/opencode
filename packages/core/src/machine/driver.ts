@@ -115,7 +115,7 @@ export class InvalidVersion extends Schema.TaggedError<InvalidVersion>()("Machin
   }
 }
 
-/** A worker refused an update, for the `reason` it gave. */
+/** A worker refused an update for the `reason` it gave, or predates remote updates (`"unsupported"`). */
 export class UpdateFailed extends Schema.TaggedError<UpdateFailed>()("Machine.UpdateFailed", {
   machine: Environment.ID,
   reason: Schema.String,
@@ -151,10 +151,11 @@ export interface UpdateOptions {
   readonly mode?: UpdateMode
 }
 
-/** The path rules and shell of the machine that sent `hello`: Node names Windows `win32`. None is a POSIX `sh`. */
+/** The path rules, shell, and default path case-sensitivity of the machine that sent `hello`: Node names Windows `win32`. None is a POSIX `sh`. */
 export const rules = (hello: Partial<Pick<Hello, "os" | "shell">>) => ({
   path: hello.os === "win32" ? win32 : posix,
   shell: hello.shell ?? "sh",
+  caseInsensitive: hello.os === "darwin" || hello.os === "win32",
 })
 
 /** A peer request as the home asks for it, before it is given a `req`. */
@@ -200,8 +201,6 @@ export interface Interface {
   readonly refuse: (reason: Refusal) => void
   /** The hello of the connection being served, or `NotSent` saying why there is none. */
   readonly connected: Effect.Effect<Hello, NotSent>
-  /** The hello of the connection being served, if there is one. */
-  readonly hello: () => Hello | undefined
   /** Whether file paths on this machine ignore case by default (`darwin` or `win32`), from its newest hello; `undefined` before any hello. */
   readonly caseInsensitive: () => boolean | undefined
   readonly status: () => Status
@@ -210,10 +209,11 @@ export interface Interface {
   /** The peer links that are up, as the current connection's hello and messages since report them. */
   readonly links: () => ReadonlySet<PeerLink>
   /**
-   * Asks the worker on the current connection to update itself, and waits for its first answer. When `options.version`
-   * is absent and the worker already reports `WORKER_VERSION` or newer, returns `up-to-date` at once without sending
-   * an update. Progress after the first answer (draining, restarting) is only logged: a worker that restarts on the
-   * new version connects again with a new hello.
+   * Asks the worker on the current connection to update itself, and waits for its first answer. Fails with
+   * `UpdateFailed` (`reason: "unsupported"`) without sending anything when the worker reports no version in its hello
+   * (pre-0.2.0). When `options.version` is absent and the worker already reports `WORKER_VERSION` or newer, returns
+   * `up-to-date` at once without sending an update. Progress after the first answer (draining, restarting) is only
+   * logged: a worker that restarts on the new version connects again with a new hello.
    */
   readonly update: (
     options?: UpdateOptions,
@@ -450,15 +450,19 @@ export const make = (id: Environment.ID): Interface => {
         Deferred.doneUnsafe(process.started, Effect.succeed(message.pid))
         return
       case "failed":
-        // A refused start never ran, and a refused attach leaves no way to resume the process. A refused kill
+        // A refused start never ran. A refused attach can leave the process running on the worker, for one whose
+        // offline output outgrew its buffer, so it is killed and released before nothing tracks it. A refused kill
         // changes nothing: the exit still arrives through the attach, or the attach is refused too.
         if (message.request === "start") gone(message.id, process, new Error(message.message))
-        if (message.request === "attach")
+        if (message.request === "attach") {
+          current.send({ type: "kill", id: message.id, signal: "SIGKILL" })
+          current.send({ type: "release", id: message.id })
           gone(
             message.id,
             process,
             new ProcessLost({ machine: id, reason: { _tag: "Refused", detail: message.message } }),
           )
+        }
         return
       case "output": {
         if (!process.output) return
@@ -754,7 +758,16 @@ export const make = (id: Environment.ID): Interface => {
   const call = <A, E extends NotFound | WrongKind = never>(path: string, request: Call) =>
     Effect.suspend(() => {
       const current = link()
-      if (!current) return Effect.fail(new Failed({ path, cause: notSent() }))
+      if (!current) {
+        const cause = notSent()
+        return Effect.fail(
+          new Failed({
+            path,
+            cause,
+            ...(cause.offline._tag === "Disconnected" ? { transient: true } : {}),
+          }),
+        )
+      }
       if (
         request.call === "read" &&
         request.range !== undefined &&
@@ -780,7 +793,7 @@ export const make = (id: Environment.ID): Interface => {
       current.send({ type: "fs", req: callID, ...request })
       return Deferred.await(reply).pipe(
         Effect.ensuring(Effect.sync(() => current.calls.delete(callID))),
-        Effect.mapError((cause) => new Failed({ path, cause })),
+        Effect.mapError((cause) => new Failed({ path, cause, transient: true })),
       )
     }).pipe(
       Effect.flatMap((reply): Effect.Effect<A, E | Failed> => {
@@ -819,11 +832,15 @@ export const make = (id: Environment.ID): Interface => {
         if (!Schema.is(Version)(version)) return Effect.fail(new InvalidVersion({ version }))
         const current = link()
         if (!current) return Effect.fail(notSent())
-        if (
-          options.version === undefined &&
-          current.hello.version !== undefined &&
-          atLeast(current.hello.version, WORKER_VERSION)
-        )
+        if (current.hello.version === undefined)
+          return Effect.fail(
+            new UpdateFailed({
+              machine: id,
+              reason: "unsupported",
+              detail: "worker predates remote updates; update opencode-worker on that machine manually once",
+            }),
+          )
+        if (options.version === undefined && atLeast(current.hello.version, WORKER_VERSION))
           return Effect.succeed({ version: current.hello.version, state: "up-to-date" })
         const updateID = ++req
         const reply = Deferred.makeUnsafe<UpdateReply, Unknown>()
@@ -866,8 +883,7 @@ export const make = (id: Environment.ID): Interface => {
     },
     connected,
     links: () => link()?.links ?? new Set(),
-    hello: () => link()?.hello,
-    caseInsensitive: () => (reported ? reported.os === "darwin" || reported.os === "win32" : undefined),
+    caseInsensitive: () => (reported ? rules(reported).caseInsensitive : undefined),
     status: () => {
       if (state._tag !== "Connected") return state
       const connection = state.link.describe?.()
@@ -903,6 +919,9 @@ export const make = (id: Environment.ID): Interface => {
       },
       get shell() {
         return rules(reported ?? {}).shell
+      },
+      get caseInsensitive() {
+        return reported ? rules(reported).caseInsensitive : undefined
       },
     },
   }
