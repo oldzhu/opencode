@@ -1,4 +1,3 @@
-import { internal } from "../../api-internal.js"
 import { resolve } from "../../route/credential.js"
 import { Effect, Schema } from "effect"
 import {
@@ -59,6 +58,7 @@ const MessageFields = {
   type: Schema.Literal("message"),
   id: Schema.optional(Schema.String),
   status: Schema.optional(Schema.String),
+  // Intentionally strict: do not loosen without asking the owner.
   phase: Schema.optional(OpenResponses.MessagePhase),
 }
 const Response = Schema.Struct({
@@ -90,8 +90,7 @@ export const make = (
   adapter: OpenResponses.ProviderAdapter,
   lowerTools: (request: LLMRequest) => Effect.Effect<ReadonlyArray<Record<string, unknown>>, AIError>,
 ): CompactOperation =>
-  Effect.fn("ResponsesCompaction.execute")(function* (request, executor, options) {
-    const api = internal(request.model.api)
+  Effect.fn("ResponsesCompaction.execute")(function* (request, api, executor, options) {
     // The standalone compaction endpoint rejects effort updates (`configuration_update`). Every tool goes in
     // top-level `tools`: after compacting a history whose tools were only in `additional_tools`, small models lost
     // track of them more often.
@@ -116,7 +115,7 @@ export const make = (
         request.http?.body,
       ),
     )
-    const url = Endpoint.render(endpoint(api), { request, body: native })
+    const url = yield* Endpoint.render(endpoint(api), { request, body: native })
     url.pathname = `${url.pathname.replace(/\/$/, "")}/compact`
     const parts = yield* HttpTransport.jsonRequestParts({
       request: {
