@@ -201,6 +201,10 @@ pub trait TimelineHost: Sized + 'static {
     }
 
     fn active_session_id(&self) -> Option<&str>;
+    /// The outgoing timeline can stay on screen while the active session loads.
+    fn displayed_session_id(&self) -> Option<&str> {
+        self.active_session_id()
+    }
     /// Whether `active_session_id()`'s timeline is currently visible on screen (not covered by a
     /// full-page surface such as Settings), so streaming pacers pause wakes and snap unwatched
     /// bytes cleanly while occluded.
@@ -304,9 +308,9 @@ pub trait TimelineHost: Sized + 'static {
     }
     /// Short description of the work an explicit background wait is watching.
     fn background_wait_detail(&self, _session: &str) -> Option<String> { None }
-    fn session_revert(&self, _session: &str) -> Option<&str> {
-        None
-    }
+    fn session_revert(&self, _session: &str) -> Option<&str> { None }
+    fn session_fork(&self, _session: &str) -> Option<(i64, Option<usize>)> { None }
+    fn fork_source(&self, _session: &str) -> Option<timeline::ForkSource> { None }
     fn for_each_tracked_session(&self, mut f: impl FnMut(&str)) {
         if let Some(id) = Self::active_session_id(self) {
             f(id);
@@ -367,6 +371,7 @@ pub trait TimelineHost: Sized + 'static {
     fn reply_link_menu(&mut self, _url: &str, _press: rune::PointerPress, _tx: &mut Tx) -> bool { false }
     /// Settings › Experimental › Media in the timeline (`general.transcriptMedia`, `opencode#68464`).
     fn transcript_media(&self) -> bool { false }
+    fn sources_enabled(&self) -> bool { self.knobs().get(&crate::knobs::SOURCES_ENABLED) > 0.5 }
     fn reply_video_source(&self, _session: &str, _url: &str) -> Option<String> { None }
     fn load_reply_video(&mut self, _key: &media::ClipKey, _token: u64, _url: &str, _tx: &mut Tx) -> media::ReplyMediaLoad { media::ReplyMediaLoad::Failed }
     /// The display path of each video or audio file a gallery names in reply inline code (its
@@ -480,6 +485,10 @@ pub trait TimelineHost: Sized + 'static {
     fn set_subagent_hover(&mut self, _call: Option<String>) {}
     fn resolve_subagent<'a>(&'a self, _parent: &str, target: activity::events::SubagentTarget<'a>) -> Option<&'a str> {
         target.confirmed()
+    }
+    /// The resolved child's model, used for its timeline tile even after the run finishes.
+    fn subagent_model_ref(&self, _child: &str) -> Option<&ModelRef> {
+        None
     }
     fn subagent_run(&self, _parent: &str, _call: &str, _child: Option<&str>, status: &ToolStatus) -> subagent_card::Run {
         subagent_card::Run::from_status(status)
