@@ -7,6 +7,7 @@ use opencode_ui::keymap::{self, Bind};
 use opencode_ui::palette::Pal;
 use opencode_ui::popover::{self, MENU, Opt};
 use opencode_ui::style::UI;
+use opencode_ui::virtual_key::with_stack_key_parts;
 use rune::present::{PopulatedRange, RetainedLayerId, RetainedLayerSpec, ScrollConfig};
 use rune::{Align, Anim, El, Icon, Key, KeyEvent, PointerPress, ScrollSpec, Side, Tx, col, el, icon, row, text};
 use rune_knobs::Knobs;
@@ -277,7 +278,7 @@ pub(crate) fn new_tab_view_in_pane<H: PanelsHost + 'static>(
             .child(scroller);
     }
 
-    if let Some(spec) = pose_spec {
+    if opencode_ui::scroller::use_legacy_retained_layer() && let Some(spec) = pose_spec {
         scroller = scroller.retained_layer(spec);
     }
 
@@ -429,8 +430,7 @@ fn launcher_card_shell(
     }
 
     // `LauncherRow`: 41 tall, 8 corners, a 0.5 `border-base` edge on `layer-01`.
-    let mut card = row()
-        .key(format!("side-launch-{plugin}-{}", desc.id))
+    let mut card = with_stack_key_parts(&["side-launch-", plugin, "-", desc.id], |k| row().key(k))
         .role("button")
         .label(desc.title.clone())
         .w_full()
