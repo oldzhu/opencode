@@ -9,13 +9,14 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 use rune::time::Instant;
+use rustc_hash::FxHashSet;
 use opencode_kit::client::Request;
 use opencode_kit::model::{OptTimestamp, SessionInfo, SharedStr};
 use serde_json::Value;
 use crate::{App, Source};
 
 pub use page::Page;
-use page::CleanReclaimStamp;
+use page::{server_ms, CleanReclaimStamp};
 pub(crate) use prune::{SHRINK_HEADROOM, has_ancestor_in, shrink_sessions_vec};
 use prune::{
     MAX_UNREAD_ROOT_PINS, PARKED_NO_TAB_MAX_ROOTS, PrunePolicy, PruneRequest, ReclaimMode,
@@ -68,7 +69,7 @@ impl App {
     /// disconnected) unless open in a tab or active route, which are re-verified via `Lookup`,
     /// then pruning excess stale unreferenced rows above `MAX_RETAINED_SESSIONS`.
     pub(crate) fn sessions_listed(&mut self, mut list: Vec<SessionInfo>) {
-        let prev_listed: HashSet<SharedStr> = self.recent_page.entries.keys().cloned().collect();
+        let prev_listed: FxHashSet<SharedStr> = self.recent_page.entries.keys().cloned().collect();
         let incoming_len = list.len();
         let complete = incoming_len < opencode_kit::client::SESSION_INDEX_LIMIT;
         let viewed: HashMap<SharedStr, OptTimestamp> = self.sessions.iter().map(|s| (s.id.clone(), s.viewed)).collect();
@@ -90,7 +91,7 @@ impl App {
             let vanished = old.parent.is_none()
                 && !old.is_archived()
                 && prev_listed.contains(old.id.as_str())
-                && (complete || new_oldest.is_some_and(|oldest| old.active_ms() >= oldest));
+                && (complete || new_oldest.is_some_and(|oldest| server_ms(&old) >= oldest));
             if vanished {
                 let open = self.tabs.iter().any(|t| !t.is_draft() && crate::servers::runtime::same_peer_key(&t.server, &here) && t.id == old.id)
                     || matches!(&*self.route, crate::Route::Session { id, server } if crate::servers::runtime::same_peer_key(server, &here) && *id == old.id);
@@ -313,7 +314,7 @@ impl App {
         let (prune_entries, prune_sends, prune_receipts) = {
             let page = rune::Tracked::untracked(&self.recent_page);
             let prune_entries = !page.entries.is_empty() && {
-                let live: HashSet<&str> = rune::Tracked::untracked(&self.sessions)
+                let live: FxHashSet<&str> = rune::Tracked::untracked(&self.sessions)
                     .iter()
                     .map(|s| s.id.as_str())
                     .collect();
@@ -325,13 +326,13 @@ impl App {
         if !prune_entries && !prune_sends && !prune_receipts {
             return false;
         }
-        let live: HashSet<SharedStr> = if prune_entries {
+        let live: FxHashSet<SharedStr> = if prune_entries {
             rune::Tracked::untracked(&self.sessions)
                 .iter()
                 .map(|s| s.id.clone())
                 .collect()
         } else {
-            HashSet::new()
+            FxHashSet::default()
         };
         let page = &mut *self.recent_page;
         if prune_entries {
@@ -431,28 +432,15 @@ impl App {
             }
         }
         let pins = self.kernel.slots.try_untracked(&crate::tabs::pins::PINS);
-        let nav = self.kernel.slots.try_untracked(&crate::shell::navigation::NEW_NAV);
         let shells = self.kernel.slots.try_untracked(&crate::subagents::SHELLS);
         let mark_one = |id: &str, prot: &mut [bool]| { if let Some(&idx) = id_to_idx.get(id) { prot[idx] = true; } };
         let same_srv = |srv: &opencode_kit::servers::ServerKey| crate::servers::runtime::same_peer_key(srv, here);
-        let same_srv_str = |srv: &str| {
-            if srv == here.as_str() { return true; }
-            #[cfg(target_arch = "wasm32")]
-            { same_srv(&opencode_kit::servers::ServerKey::new(srv)) }
-            #[cfg(not(target_arch = "wasm32"))]
-            { false }
-        };
         for tab in tabs {
             if !tab.is_draft() && same_srv(&tab.server) { mark_family(&tab.id, &id_to_idx, &mut protected, &mut family_seeds, &mut family_seed_ids); }
         }
         if let Some(pins) = pins {
             for r in pins.doc.refs() {
                 if same_srv(&r.server) { mark_family(&r.session_id, &id_to_idx, &mut protected, &mut family_seeds, &mut family_seed_ids); }
-            }
-        }
-        if let Some(nav) = nav {
-            for key in nav.groups.doc.membership.keys() {
-                if let Some((srv, id)) = key.split_once('\0') && same_srv_str(srv) { mark_one(id, &mut protected); }
             }
         }
         for id in &other_shown { mark_family(id, &id_to_idx, &mut protected, &mut family_seeds, &mut family_seed_ids); }

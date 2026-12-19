@@ -9,6 +9,7 @@ mod evict;
 use opencode_kit::client::{Request, Server};
 use rune::Tx;
 use rune::time::Instant;
+use rustc_hash::FxHashSet;
 use serde_json::Value;
 
 use crate::{App, Route, Source, session_pages};
@@ -141,7 +142,7 @@ pub fn product() -> win_install::Product {
 /// Debug builds have a folder of their own, and runs with their own `RUNE_DIRS_ROOT` their root.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn instance_id() -> String {
-    use sha2::{Digest, Sha256};
+    use rune_sha::Sha256;
     let data = crate::dirs::data().unwrap_or_default();
     let digest = Sha256::digest(data.display().to_string().to_lowercase().as_bytes());
     let tag: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
@@ -662,7 +663,11 @@ impl App {
         // A window that started in its opener's copy (a torn-out tab's) reads only what it
         // lacks: the copy is live, and newer than these reads.
         let joined = crate::windows::peer::joined(self);
-        if !joined || self.projects.is_empty() { *self.projects = opencode_kit::model::parse_projects(&f.projects); }
+        if !joined || self.projects.is_empty() {
+            let mut projects = opencode_kit::model::parse_projects(&f.projects);
+            crate::projects::preserve_project_activity(rune::Tracked::untracked(&self.projects), &mut projects);
+            *self.projects = projects;
+        }
         if let Some(a) = f.active.as_ref().filter(|_| !joined) {
             let map = a.get("data").unwrap_or(a);
             *self.running = map.as_object().into_iter().flatten().map(|(k, _)| k.clone()).filter(|id| !self.stops.pending(id)).collect();
@@ -703,20 +708,25 @@ pub(super) fn connect(s: &mut App, tx: &mut Tx) {
     missing.dedup();
     // Restored subagent, archived Inbox, or older routed session outside the active-root index:
     // verify via `Lookup` so valid sessions load metadata/ancestors and 404s fall back to Home.
-    let routed_lookup = match &*s.route {
+    let ordered_tabs = crate::shell::tab_hibernate::ordered_tabs(s, &active_srv);
+    let routed_candidate = match &*s.route {
         Route::Session { id, server }
             if *server == active_srv
-                && !s.tabs.iter().any(|t| !t.is_draft() && t.server == *server && t.id == *id)
-                && !s.sessions.iter().any(|x| x.id == *id) =>
+                && !s.tabs.iter().any(|t| !t.is_draft() && t.server == *server && t.id == *id) =>
         {
-            Some(id.clone())
+            Some(id.as_str())
         }
         _ => None,
     };
-    let missing_tabs: Vec<String> = crate::shell::tab_hibernate::ordered_tabs(s, &active_srv)
-        .into_iter()
-        .filter(|id| !s.sessions.iter().any(|x| x.id == *id))
-        .collect();
+    let (routed_lookup, missing_tabs): (Option<String>, Vec<String>) =
+        if routed_candidate.is_none() && ordered_tabs.is_empty() {
+            (None, Vec::new())
+        } else {
+            let known: FxHashSet<&str> = s.sessions.iter().map(|x| x.id.as_str()).collect();
+            let routed_lookup = routed_candidate.filter(|&id| !known.contains(id)).map(str::to_owned);
+            let missing_tabs = ordered_tabs.into_iter().filter(|id| !known.contains(id.as_str())).collect();
+            (routed_lookup, missing_tabs)
+        };
     s.set_media_fetch();
     if crate::windows::peer::is_unjoined(s) {
         s.clear_inbox_list_reads();
