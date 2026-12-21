@@ -24,8 +24,6 @@ mod pending;
 #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
 pub(crate) mod stash;
 mod vtable;
-#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-mod wake;
 
 #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
 use std::sync::OnceLock;
@@ -64,6 +62,8 @@ impl Default for WorkspaceToolsSplit {
 
 #[rune::split("workspace_tools")]
 pub(crate) async fn load_workspace_tools_module() -> WorkspaceToolsModule {
+    #[cfg(target_arch = "wasm32")]
+    opencode_search::install_unicode_ops(opencode_search::default_unicode_ops());
     vtable::build_module()
 }
 
