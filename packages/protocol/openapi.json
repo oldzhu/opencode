@@ -21705,9 +21705,6 @@
               "full_codemode": {
                 "type": "boolean"
               },
-              "subagent_join": {
-                "type": "boolean"
-              },
               "codemode_repl": {
                 "type": "boolean"
               },
@@ -21727,9 +21724,6 @@
                 "type": "boolean"
               },
               "opencode_api": {
-                "type": "boolean"
-              },
-              "compaction_jobs": {
                 "type": "boolean"
               },
               "sqlite_fts": {

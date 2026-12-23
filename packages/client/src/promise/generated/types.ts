@@ -3158,7 +3158,6 @@ export type ConfigEntry =
           model_promotions?: boolean
           model_speeds?: boolean
           full_codemode?: boolean
-          subagent_join?: boolean
           codemode_repl?: boolean
           codemode_shell_timeout?: boolean
           codemode_agents?: boolean
@@ -3166,7 +3165,6 @@ export type ConfigEntry =
           home_memory?: boolean
           project_overlay?: boolean
           opencode_api?: boolean
-          compaction_jobs?: boolean
           sqlite_fts?: boolean
           portkey?: boolean
           bifrost?: boolean
