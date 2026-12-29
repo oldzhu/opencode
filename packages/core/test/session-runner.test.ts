@@ -8,7 +8,7 @@ import {
   type TextRequest,
   Message,
   SystemPart,
-  type LanguageModel,
+  type Model as AIModel,
   ToolFailure,
   type UserMessage,
   TextPart,
@@ -16,7 +16,7 @@ import {
 import { ChatCompletions, Messages } from "@opencode/ai/apis"
 import { openai } from "@opencode/ai/providers/openai"
 import { anthropic } from "@opencode/ai/providers/anthropic"
-import { TestLLM, compileRequest } from "@opencode/ai/testing"
+import { TestLLM, compileRequest } from "../../ai/test/lib/testing"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Database } from "@opencode/core/database/database"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
@@ -146,7 +146,7 @@ const testLLM = Layer.unwrap(
 type ModelLimit = { readonly context: number; readonly input?: number; readonly output: number }
 const defaultModelLimit = { context: 200_000, output: 32_000 }
 const modelLimits = new Map<string, ModelLimit>()
-const testModel = (id: string, limit: ModelLimit = defaultModelLimit): LanguageModel => {
+const testModel = (id: string, limit: ModelLimit = defaultModelLimit): AIModel => {
   modelLimits.set(id, limit)
   return languageModel({
     id,
@@ -1928,7 +1928,6 @@ describe("SessionRunnerLLM", () => {
     "a side thread repeats the main session's request and offers handoff after the copied history",
     function* (s) {
       // Anthropic takes a tool added partway through the conversation without changing the leading tool list.
-      s.experimental = new ConfigExperimental.Info({ tool_updates: true })
       s.currentModel = anthropic({ apiKey: "test" }).model("claude-opus-5")
       yield* s.llm.push(TestLLM.text("First answer", "text-first"))
       yield* s.runPrompt("First question")

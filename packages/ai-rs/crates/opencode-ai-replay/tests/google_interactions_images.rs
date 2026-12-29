@@ -11,7 +11,7 @@ use opencode_ai::providers::{google, google_vertex};
 use opencode_ai::transport::{BoxFuture, HttpRequest, HttpResponse, Transport, TransportError};
 use opencode_ai::{
     AiErrorReason, Client, HttpOptions, ImageEvent, ImageRequest, MediaAsset, MediaSource,
-    PollConfig, Provider,
+    PollOptions, Provider,
 };
 use opencode_ai_replay::ManualClock;
 use serde_json::{Value, json};
@@ -97,11 +97,11 @@ async fn google_interactions_images_start_masks_annotations_and_upscale() {
         .api_key("test")
         .base_url("https://google.test/v1beta")
         .image_with(
-            "paper-volcano-eap",
+            "gemini-nano-banana-3",
             ModelDefinition::api("interactions-images"),
         )
         .unwrap();
-    let started = json!({ "id": "v1_img_1", "status": "in_progress", "object": "interaction", "model": "paper-volcano-eap" });
+    let started = json!({ "id": "v1_img_1", "status": "in_progress", "object": "interaction", "model": "gemini-nano-banana-3" });
 
     let st_clone = started.clone();
     let t = ScriptedTransport::new(move |_, nth| match nth {
@@ -313,15 +313,15 @@ async fn google_interactions_images_polling_multi_output_files_cancel_errors_ver
         .api_key("test")
         .base_url("https://google.test/v1beta")
         .image_with(
-            "paper-volcano-eap",
+            "gemini-nano-banana-3",
             ModelDefinition::api("interactions-images"),
         )
         .unwrap();
-    let started = json!({ "id": "v1_img_1", "status": "in_progress", "object": "interaction", "model": "paper-volcano-eap" });
+    let started = json!({ "id": "v1_img_1", "status": "in_progress", "object": "interaction", "model": "gemini-nano-banana-3" });
     let completed = json!({
         "id": "v1_img_1",
         "status": "completed",
-        "model": "paper-volcano-eap",
+        "model": "gemini-nano-banana-3",
         "usage": {
             "total_input_tokens": 14,
             "total_cached_tokens": 2,
@@ -393,7 +393,7 @@ async fn google_interactions_images_polling_multi_output_files_cancel_errors_ver
     let mut stream = c_poll
         .image()
         .stream(ImageRequest::new(model.clone(), "Layers"))
-        .poll(PollConfig::new().interval(Duration::from_secs(5)))
+        .poll(PollOptions::new().interval(Duration::from_secs(5)))
         .await
         .unwrap();
     let h = tokio::spawn(async move {
@@ -537,7 +537,7 @@ async fn google_interactions_images_polling_multi_output_files_cancel_errors_ver
     assert_eq!(
         google_provider
             .image_with(
-                "paper-volcano-eap",
+                "gemini-nano-banana-3",
                 ModelDefinition::api("interactions-images")
             )
             .unwrap()

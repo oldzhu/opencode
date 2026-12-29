@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Gemini (Google provider):** mapped `CachePolicy::None` to top-level `cacheControl: { mode: "OFF" }` on `generate-content` and `cache_control: { mode: "off" }` on `interactions` (omitted on Vertex AI and other hosts).
+- **OpenAI Images:** mapped `output_format: "svg"` to `image/svg+xml` and preserved response `svg_usage` under `usage.native[provider].svg_usage`.
+- **Gemini:** mapped `ESCALATION` and `PUP_LIMITED_DISABLED` finish reasons to `FinishReason::ContentFilter` and surfaced non-empty candidate `finishMessage` values as `finish.detail`.
 - **Bundled catalogs for all first-class providers:** added models.dev catalogs (behind the `catalog` feature and each provider's own feature) for the remaining 30 first-class providers present in models.dev (33 total, excluding `assemblyai`, `cartesia`, `deepgram`, and the generic `openai-compatible` / `anthropic-compatible` adapters), and added `CloudflareAiGateway::models()`.
 - **Request body compression (`HttpOptions::encoding`):** implemented `RequestEncoding::Gzip` (always available via `flate2`, using level 1 above 2 MiB to match `@opencode/ai`) and `RequestEncoding::Zstd` (behind the new opt-in `zstd` Cargo feature; returns `AiErrorReason::InvalidRequest` when disabled) for non-empty JSON `POST` bodies across language, compaction, continuation, and media routes, applied before `AuthSource::apply_custom` / SigV4 signing and omitted from WebSocket upgrade handshakes unless explicitly set.
 - **Google Vertex AI:** added `GoogleVertexBuilder::no_auth()` to send no authentication header and disable Express Mode routing (including ambient `GOOGLE_VERTEX_API_KEY`), matching `GoogleVertex::no_auth()` and rejecting combination with `api_key`.
@@ -31,6 +34,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Breaking: Renamed `Collected` to `LoopResponse` and `loop_runner` to `agent_loop`:** renamed `pub mod loop_runner` to `pub mod agent_loop` (matching `ai::agent_loop` and `Client::agent_loop`) and `Collected` (including its crate-root re-export) to `LoopResponse`, with no aliases.
+- **Breaking: Renamed `apis::google_interactions` to `apis::interactions`:** aligned the public wire API constructor with `@opencode/ai/apis` (`Interactions`) and models.dev, with no alias.
+- **Breaking: Unified `*Options` suffixes:** renamed `CachePolicyObject` to `CacheOptions`, `PollConfig` to `PollOptions`, and `TimeoutConfig` to `TimeoutOptions` (including crate-root re-exports) with no aliases, matching `HttpOptions`, `JobOptions`, `RunOptions`, `AwaitOptions`, and `NativeOptions`.
 - **Breaking: Removed `ai::file` in favor of `ai::media().file`:** removed the top-level `ai::file(path)` helper so all seven media I/O helpers (`bytes`, `base64`, `data_url`, `chunks`, `materialize`, `file`, `write`) live together on `MediaClient` (`ai::media()` / `client.media()`), matching `@opencode/ai`'s `ai.media.*`. `MediaAsset::from_file` is unchanged.
 - **Breaking: Trimmed crate-root re-exports:** removed 97 specialized, low-level, and foreign re-exports from `opencode_ai`'s root (259 → 162), including `futures_core::Stream`, `schemars::JsonSchema`, default timeout/poll constants, pricing/cost and capability/cache/compatibility sub-types (`schema::options`), `AnthropicSpeed` (now also re-exported from `providers::anthropic` alongside `schema::options`), `*Call` future builders (`client`), low-level HTTP/WebSocket plumbing (`transport`), and secondary types/helpers in `api`, `error`, `loop_runner`, `media::job`, `provider`, `schema::events`, `schema::media`, and `tool`. All crate-owned items remain `pub` at their existing module paths.
 - **Breaking: Renamed `Request` to `TextRequest`:** renamed `schema::request::Request` (and its crate-root re-export `opencode_ai::Request`) to `TextRequest` with no alias, matching `@opencode/ai`, `TextResponse`, and the other modality `*Request` structs.
@@ -48,11 +54,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Removed
 
+- **Breaking: `testing` Cargo feature and `opencode_ai::testing`:** removed the opt-in `testing` feature and `pub mod testing` (`TestLlm`, `TestLlmBuilder`, `TestLlmOptions`, `TestClient`, `TestClientBuilder`, `TestImageOps`, `TestVideoOps`, `TestSpeechOps`, `TestTranscriptionOps`, `TestResponse`, `TestGate`, and standalone `compile_request`). Use a custom `Transport` via `Client::builder().transport(...)` (or a custom `Api`) for offline tests, and `Client::compile_request` to inspect wire payloads without sending.
 - **Breaking: `ClientTls` and `HttpOptions::tls`:** removed the unread `ClientTls` struct (and its crate-root re-export) and `HttpOptions::tls` field. Configure mutual TLS on a custom `reqwest::Client` (with redirects disabled) passed to `ReqwestTransport::new(client)`.
 - **Breaking: Tool input deltas:** removed `ToolInputDeltaEvent.input`. Delta events now carry only raw `text` fragments without reparsing accumulated JSON; parsed input remains available on the final `ToolCall` event.
 
 ### Fixed
 
+- **Bedrock Converse:** send `reasoningConfig` only for `amazon.nova` models, send `reasoning: { effort }` for `amazon.ergo` alongside non-`gpt-oss` `openai.` and `xai.` models, and default all other non-Anthropic models to flat `reasoning_effort`.
+- **Anthropic error classification:** read `error.details.error_code` and classify `contract_spend_limit_reached` and `enforced_spend_limit_reached` as `QuotaExceeded` instead of retryable `RateLimit`.
+- **Media type sniffing and extension lookups:** require `GIF87a`/`GIF89a`, `%PDF-`, and FLAC's 34-byte `STREAMINFO` header, and ignore dotless and leading-dot filenames (as well as dots in parent directories) when resolving extensions.
+- **Mistral Chat:** report reasoning tokens when Mistral includes them in `completion_tokens_details`.
+- **Media type sniffing:** validate ISO-BMFF `ftyp` box size (12–1024 bytes, multiple of 4) and require a known MP4 major or compatible brand instead of unconditionally returning `video/mp4`, preventing plain text such as `let ftype` from being sniffed as MP4.
+- **OpenAI Chat reasoning deduplication:** prefer scalar reasoning fields (`reasoning_content`, `reasoning`, `reasoning_text`) and only fall back to `reasoning_details` display text when no scalar reasoning has streamed yet, preventing duplicate thinking text from trailing `reasoning.text` entries while still keeping `reasoning_details` in `native` for replay.
+- **Retry-After parsing:** ignore negative `retry-after-ms` and negative numeric `Retry-After` values instead of clamping them to `0`, so a negative `retry-after-ms` falls through to `Retry-After` (explicit `0` and past HTTP-dates still resolve to `0`).
+- **Meta Responses URL audio:** encoded URL audio inputs as `input_audio` with `audio_url` instead of falling through to `input_file`.
+- **Open Responses WebSocket:** preserve a caller-supplied non-empty `previous_response_id` (such as via `http.body`) on outgoing `response.create` frames instead of stripping or overwriting it with a socket checkpoint, skip saving a full-history checkpoint for that response, and keep `previous_response_not_found` as a provider failure.
+- **Bedrock Converse:** explicit cache capabilities are advertised only for supported Claude models, and `cache: false` disables cache points. Application inference profile ARNs can still opt in by declaring a `tools` cache target.
 - **HTTP SSE connection reuse:** drain trailing raw response body bytes in the background (up to 1 s / 64 KiB) after a terminal SSE frame instead of dropping the body immediately, so HTTP/1.1 keep-alive connections return to the pool when the final `0\r\n\r\n` chunk arrives late (WebSocket streams and pre-terminal drops are unchanged).
 - **Anthropic Messages:** fold mid-conversation `Message::tools` updates into top-level `tools` when preceding user, tool, or assistant messages lower to empty content instead of failing with `InvalidRequest`.
 - **Google / Gemini error classification:** classify `429` responses whose `google.rpc.QuotaFailure` violations all carry a `PerMinute` or `PerSecond` `quotaId` (excluding `quotaValue` of `0` and `limit: 0`) as retryable `RateLimit` instead of `QuotaExceeded`, and fall back to `google.rpc.RetryInfo.retryDelay` for `retry_after` when no `Retry-After` or `retry-after-ms` header is present.
